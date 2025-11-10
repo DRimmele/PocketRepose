@@ -4,19 +4,26 @@ import net.bennyboops.modid.PocketRepose;
 import net.bennyboops.modid.block.entity.SuitcaseBlockEntity;
 import net.bennyboops.modid.data.PlayerEntryData;
 import net.bennyboops.modid.item.KeystoneItem;
-import net.fabricmc.fabric.api.dimension.v1.FabricDimensions;
-import net.minecraft.block.*;
+import net.minecraft.block.Block;
+import net.minecraft.block.BlockRenderType;
+import net.minecraft.block.BlockState;
+import net.minecraft.block.BlockWithEntity;
+import net.minecraft.block.Blocks;
+import net.minecraft.block.ShapeContext;
 import net.minecraft.block.entity.BlockEntity;
+import net.minecraft.component.DataComponentTypes;
+import net.minecraft.component.type.LoreComponent;
+import net.minecraft.component.type.NbtComponent;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.LivingEntity;
 import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.item.ItemPlacementContext;
 import net.minecraft.item.ItemStack;
-import net.minecraft.loot.context.LootContextParameterSet;
+import net.minecraft.loot.context.LootWorldContext;
 import net.minecraft.nbt.NbtCompound;
 import net.minecraft.nbt.NbtList;
-import net.minecraft.nbt.NbtString;
 import net.minecraft.network.packet.s2c.play.StopSoundS2CPacket;
+import net.minecraft.registry.Registries;
 import net.minecraft.registry.RegistryKey;
 import net.minecraft.registry.RegistryKeys;
 import net.minecraft.server.network.ServerPlayerEntity;
@@ -25,11 +32,15 @@ import net.minecraft.sound.SoundCategory;
 import net.minecraft.sound.SoundEvents;
 import net.minecraft.state.StateManager;
 import net.minecraft.state.property.BooleanProperty;
-import net.minecraft.state.property.DirectionProperty;
 import net.minecraft.state.property.EnumProperty;
 import net.minecraft.state.property.Properties;
 import net.minecraft.text.Text;
-import net.minecraft.util.*;
+import net.minecraft.util.ActionResult;
+import net.minecraft.util.DyeColor;
+import net.minecraft.util.Formatting;
+import net.minecraft.util.Hand;
+import net.minecraft.util.Identifier;
+import net.minecraft.util.ItemScatterer;
 import net.minecraft.util.hit.BlockHitResult;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Direction;
@@ -38,7 +49,10 @@ import net.minecraft.util.shape.VoxelShape;
 import net.minecraft.world.BlockView;
 import net.minecraft.world.TeleportTarget;
 import net.minecraft.world.World;
+import net.minecraft.world.WorldView;
 import org.jetbrains.annotations.Nullable;
+
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
@@ -46,7 +60,7 @@ import java.util.Map;
 
 public class SuitcaseBlock extends BlockWithEntity {
     public static final BooleanProperty OPEN = BooleanProperty.of("open");
-    public static final DirectionProperty FACING = Properties.HORIZONTAL_FACING;
+    public static final EnumProperty<Direction> FACING = Properties.HORIZONTAL_FACING;
     public static final EnumProperty<DyeColor> COLOR = EnumProperty.of("color", DyeColor.class);
     private final static VoxelShape SHAPE_N = Block.createCuboidShape(0, 0, 2, 16, 4, 14);
     private final static VoxelShape SHAPE_S = Block.createCuboidShape(0, 0, 2, 16, 4, 14);
@@ -67,8 +81,10 @@ public class SuitcaseBlock extends BlockWithEntity {
         if (!world.isClient) {
             BlockEntity blockEntity = world.getBlockEntity(pos);
             if (blockEntity instanceof SuitcaseBlockEntity suitcase) {
-                NbtCompound blockEntityTag = itemStack.getSubNbt("BlockEntityTag");
-                if (blockEntityTag != null) {
+                NbtComponent blockEntityData = itemStack.get(DataComponentTypes.BLOCK_ENTITY_DATA);
+                if (blockEntityData != null) {
+                    NbtCompound blockEntityTag = blockEntityData.copyNbt();
+                    blockEntityTag.remove("id");
                     suitcase.readNbt(blockEntityTag);
                     String keystoneName = suitcase.getBoundKeystoneName();
                     if (keystoneName != null) {
@@ -103,29 +119,25 @@ public class SuitcaseBlock extends BlockWithEntity {
                         playersList.add(data.toNbt());
                     }
                     beNbt.put("EnteredPlayers", playersList);
-                    NbtCompound display = new NbtCompound();
-                    NbtList lore = new NbtList();
-                    String displayName = boundKeystone.replace("_", " ");
-                    Text boundText;
-                    if (suitcase.isLocked()) {
-                        boundText = Text.literal("Bound to: §k" + displayName)
-                                .formatted(Formatting.GRAY);
-                    } else {
-                        boundText = Text.literal("Bound to: " + displayName)
-                                .formatted(Formatting.GRAY);
+                    Identifier typeId = Registries.BLOCK_ENTITY_TYPE.getId(suitcase.getType());
+                    if (typeId != null) {
+                        beNbt.putString("id", typeId.toString());
                     }
-                    Text lockText = Text.literal(suitcase.isLocked() ? "§cLocked" : "§aUnlocked")
-                            .formatted(Formatting.GRAY);
+                    itemStack.set(DataComponentTypes.BLOCK_ENTITY_DATA, NbtComponent.of(beNbt));
+
+                    List<Text> loreLines = new ArrayList<>();
                     if (!suitcase.getEnteredPlayers().isEmpty()) {
-                        Text warningText = Text.literal("§c⚠ Contains " + suitcase.getEnteredPlayers().size() + " Traveler's!")
-                                .formatted(Formatting.RED);
-                        lore.add(NbtString.of(Text.Serializer.toJson(warningText)));
+                        loreLines.add(Text.literal("§c⚠ Contains " + suitcase.getEnteredPlayers().size() + " Traveler's!")
+                                .formatted(Formatting.RED));
                     }
-                    lore.add(NbtString.of(Text.Serializer.toJson(boundText)));
-                    lore.add(NbtString.of(Text.Serializer.toJson(lockText)));
-                    display.put("Lore", lore);
-                    itemStack.setSubNbt("display", display);
-                    itemStack.setSubNbt("BlockEntityTag", beNbt);
+                    String displayName = boundKeystone.replace("_", " ");
+                    Text boundText = (suitcase.isLocked()
+                            ? Text.literal("Bound to: §k" + displayName)
+                            : Text.literal("Bound to: " + displayName)).formatted(Formatting.GRAY);
+                    Text lockText = Text.literal(suitcase.isLocked() ? "§cLocked" : "§aUnlocked").formatted(Formatting.GRAY);
+                    loreLines.add(boundText);
+                    loreLines.add(lockText);
+                    itemStack.set(DataComponentTypes.LORE, new LoreComponent(loreLines));
                 }
 
                 ItemScatterer.spawn(world, pos.getX(), pos.getY(), pos.getZ(), itemStack);
@@ -252,9 +264,16 @@ public class SuitcaseBlock extends BlockWithEntity {
                 float yaw = ped.getEntryYaw();
                 float pitch = player.getPitch();
 
-                TeleportTarget tp = new TeleportTarget(dest, Vec3d.ZERO, yaw, pitch);
+                TeleportTarget tp = new TeleportTarget(
+                        targetWorld,
+                        dest,
+                        Vec3d.ZERO,
+                        yaw,
+                        pitch,
+                        TeleportTarget.PostDimensionTransition.NO_OP
+                );
 
-                FabricDimensions.teleport(player, targetWorld, tp);
+                player.teleportTo(tp);
 
                 player.networkHandler.sendPacket(new StopSoundS2CPacket(null, null));
 
@@ -315,39 +334,37 @@ public class SuitcaseBlock extends BlockWithEntity {
     }
 
     @Override
-    public ItemStack getPickStack(BlockView world, BlockPos pos, BlockState state) {
-        ItemStack stack = super.getPickStack(world, pos, state);
-        BlockEntity blockEntity = world.getBlockEntity(pos);
+    protected ItemStack getPickStack(WorldView world, BlockPos pos, BlockState state, boolean includeData) {
+        ItemStack stack = super.getPickStack(world, pos, state, includeData);
+        BlockEntity blockEntity = world instanceof BlockView blockView ? blockView.getBlockEntity(pos) : null;
         if (blockEntity instanceof SuitcaseBlockEntity suitcase) {
             String boundKeystone = suitcase.getBoundKeystoneName();
             if (boundKeystone != null) {
                 NbtCompound beNbt = new NbtCompound();
                 beNbt.putString("BoundKeystone", boundKeystone);
                 beNbt.putBoolean("Locked", suitcase.isLocked());
+                beNbt.putBoolean("DimensionLocked", suitcase.isDimensionLocked());
+                NbtList playersList = new NbtList();
+                for (SuitcaseBlockEntity.EnteredPlayerData data : suitcase.getEnteredPlayers()) {
+                    playersList.add(data.toNbt());
+                }
+                beNbt.put("EnteredPlayers", playersList);
+                Identifier typeId = Registries.BLOCK_ENTITY_TYPE.getId(suitcase.getType());
+                if (typeId != null) {
+                    beNbt.putString("id", typeId.toString());
+                }
+                stack.set(DataComponentTypes.BLOCK_ENTITY_DATA, NbtComponent.of(beNbt));
 
-                DyeColor color = state.get(COLOR);
-                NbtCompound nbt = stack.getOrCreateNbt();
-                nbt.putString("Color", color.getName());
-
-                NbtCompound display = new NbtCompound();
-                NbtList lore = new NbtList();
+                List<Text> loreLines = new ArrayList<>();
                 String displayName = boundKeystone.replace("_", " ");
 
-                Text boundText;
-                if (suitcase.isLocked()) {
-                    boundText = Text.literal("Bound to: §k" + displayName)
-                            .formatted(Formatting.GRAY);
-                } else {
-                    boundText = Text.literal("Bound to: " + displayName)
-                            .formatted(Formatting.GRAY);
-                }
-                Text lockText = Text.literal(suitcase.isLocked() ? "§cLocked" : "§aUnlocked")
-                        .formatted(Formatting.GRAY);
-                lore.add(NbtString.of(Text.Serializer.toJson(boundText)));
-                lore.add(NbtString.of(Text.Serializer.toJson(lockText)));
-                display.put("Lore", lore);
-                stack.setSubNbt("display", display);
-                stack.setSubNbt("BlockEntityTag", beNbt);
+                Text boundText = (suitcase.isLocked()
+                        ? Text.literal("Bound to: §k" + displayName)
+                        : Text.literal("Bound to: " + displayName)).formatted(Formatting.GRAY);
+                Text lockText = Text.literal(suitcase.isLocked() ? "§cLocked" : "§aUnlocked").formatted(Formatting.GRAY);
+                loreLines.add(boundText);
+                loreLines.add(lockText);
+                stack.set(DataComponentTypes.LORE, new LoreComponent(loreLines));
             }
         }
         return stack;
@@ -359,7 +376,7 @@ public class SuitcaseBlock extends BlockWithEntity {
     }
 
     @Override
-    public List<ItemStack> getDroppedStacks(BlockState state, LootContextParameterSet.Builder builder) {
+    public List<ItemStack> getDroppedStacks(BlockState state, LootWorldContext.Builder builder) {
         return Collections.emptyList(); // Items are handled in onStateReplaced
     }
 

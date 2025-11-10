@@ -18,11 +18,11 @@ import net.bennyboops.modid.item.ModItems;
 import net.bennyboops.modid.world.PortalChunkGenerator;
 import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
-import net.fabricmc.fabric.api.dimension.v1.FabricDimensions;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.event.player.UseEntityCallback;
 import net.fabricmc.fabric.api.event.player.UseItemCallback;
-import net.minecraft.advancement.criterion.Criteria;
+import net.minecraft.component.DataComponentTypes;
+import net.minecraft.component.type.NbtComponent;
 import net.minecraft.block.Block;
 import net.minecraft.block.Blocks;
 import net.minecraft.entity.EntityType;
@@ -82,7 +82,7 @@ public class PocketRepose implements ModInitializer {
 			SuitcaseRegistrySavedData.onServerStart(server);
 		});
 
-		Criteria.register(ENTER_POCKET_DIMENSION);
+		Registry.register(Registries.CRITERION, EnterPocketDimensionCriterion.ID, ENTER_POCKET_DIMENSION);
 
 		registerPocketCommands();
 		registerSuitcaseMobTeleport();
@@ -522,8 +522,20 @@ public class PocketRepose implements ModInitializer {
 			if (!(heldBlock instanceof SuitcaseBlock)) {
 				return ActionResult.PASS;
 			}
-			NbtCompound beNbt = stack.getSubNbt("BlockEntityTag");
-			if (beNbt == null || !beNbt.contains("BoundKeystone")) {
+			NbtComponent blockEntityData = stack.get(DataComponentTypes.BLOCK_ENTITY_DATA);
+			if (blockEntityData == null) {
+				player.sendMessage(Text.literal("§c☒"), true);
+				world.playSound(
+						null,
+						player.getX(), player.getY(), player.getZ(),
+						SoundEvents.ENTITY_ZOMBIE_ATTACK_WOODEN_DOOR,
+						SoundCategory.PLAYERS,
+						0.3f, 1.5f
+				);
+				return ActionResult.FAIL;
+			}
+			NbtCompound beNbt = blockEntityData.copyNbt();
+			if (!beNbt.contains("BoundKeystone")) {
 				player.sendMessage(Text.literal("§c☒"), true);
 				world.playSound(
 						null,
@@ -585,9 +597,14 @@ public class PocketRepose implements ModInitializer {
 			float yaw    = data.getEntryYaw();
 			float pitch  = data.getEntryPitch();
 			TeleportTarget tpTarget = new TeleportTarget(
-					dest, Vec3d.ZERO, yaw, pitch
+					targetWorld,
+					dest,
+					Vec3d.ZERO,
+					yaw,
+					pitch,
+					TeleportTarget.PostDimensionTransition.NO_OP
 			);
-			FabricDimensions.teleport(mob, targetWorld, tpTarget);
+			mob.teleportTo(tpTarget);
 			world.playSound(
 					null,
 					player.getX(), player.getY(), player.getZ(),
@@ -644,8 +661,15 @@ public class PocketRepose implements ModInitializer {
 			);
 			float yaw   = mob.getYaw();
 			float pitch = mob.getPitch();
-			TeleportTarget tpTarget = new TeleportTarget(exitPos, Vec3d.ZERO, yaw, pitch);
-			FabricDimensions.teleport(mob, overworld, tpTarget);
+			TeleportTarget tpTarget = new TeleportTarget(
+					overworld,
+					exitPos,
+					Vec3d.ZERO,
+					yaw,
+					pitch,
+					TeleportTarget.PostDimensionTransition.NO_OP
+			);
+			mob.teleportTo(tpTarget);
 			overworld.playSound(
 					null,
 					exitPos.x, exitPos.y, exitPos.z,

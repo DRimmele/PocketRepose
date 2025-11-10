@@ -1,38 +1,33 @@
 package net.bennyboops.modid.criterion;
 
-import com.google.gson.JsonObject;
+import com.mojang.serialization.Codec;
+import com.mojang.serialization.codecs.RecordCodecBuilder;
+import java.util.Optional;
 import net.minecraft.advancement.criterion.AbstractCriterion;
-import net.minecraft.advancement.criterion.AbstractCriterionConditions;
-import net.minecraft.predicate.entity.AdvancementEntityPredicateDeserializer;
-import net.minecraft.predicate.entity.AdvancementEntityPredicateSerializer;
+import net.minecraft.predicate.entity.EntityPredicate;
 import net.minecraft.predicate.entity.LootContextPredicate;
 import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.util.Identifier;
 
 public class EnterPocketDimensionCriterion extends AbstractCriterion<EnterPocketDimensionCriterion.Conditions> {
-    static final Identifier ID = new Identifier("pocket-repose", "enter_pocket_dimension");
+    public static final Identifier ID = new Identifier("pocket-repose", "enter_pocket_dimension");
 
     @Override
-    public Identifier getId() {
-        return ID;
-    }
-
-    @Override
-    public Conditions conditionsFromJson(JsonObject jsonObject, LootContextPredicate lootContextPredicate, AdvancementEntityPredicateDeserializer advancementEntityPredicateDeserializer) {
-        return new Conditions(lootContextPredicate);
+    public Codec<Conditions> getConditionsCodec() {
+        return Conditions.CODEC;
     }
 
     public void trigger(ServerPlayerEntity player) {
         this.trigger(player, conditions -> true);
     }
 
-    public static class Conditions extends AbstractCriterionConditions {
-        public Conditions(LootContextPredicate player) {
-            super(EnterPocketDimensionCriterion.ID, player);
-        }
+    public static record Conditions(Optional<LootContextPredicate> player) implements AbstractCriterion.Conditions {
+        public static final Codec<Conditions> CODEC = RecordCodecBuilder.create(instance ->
+                instance.group(EntityPredicate.LOOT_CONTEXT_PREDICATE_CODEC.optionalFieldOf("player").forGetter(Conditions::player))
+                        .apply(instance, Conditions::new));
 
-        public JsonObject toJson(AdvancementEntityPredicateSerializer predicateSerializer) {
-            return super.toJson(predicateSerializer);
+        public static Conditions create() {
+            return new Conditions(Optional.empty());
         }
     }
 }

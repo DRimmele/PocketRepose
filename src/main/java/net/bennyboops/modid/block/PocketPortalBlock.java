@@ -4,14 +4,17 @@ import net.bennyboops.modid.block.entity.SuitcaseBlockEntity;
 import net.minecraft.block.Block;
 import net.minecraft.block.BlockState;
 import net.minecraft.block.entity.BlockEntity;
+import net.minecraft.component.DataComponentTypes;
+import net.minecraft.component.type.LoreComponent;
+import net.minecraft.component.type.NbtComponent;
+import net.minecraft.entity.Entity;
 import net.minecraft.entity.ItemEntity;
 import net.minecraft.item.BlockItem;
 import net.minecraft.item.ItemStack;
-import net.minecraft.loot.context.LootContextParameterSet;
+import net.minecraft.loot.context.LootWorldContext;
 import net.minecraft.nbt.NbtCompound;
 import net.minecraft.nbt.NbtElement;
 import net.minecraft.nbt.NbtList;
-import net.minecraft.nbt.NbtString;
 import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.server.world.ServerWorld;
 import net.minecraft.sound.SoundCategory;
@@ -22,8 +25,8 @@ import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Box;
 import net.minecraft.util.math.ChunkPos;
 import net.minecraft.util.math.Vec3d;
+import net.minecraft.world.TeleportTarget;
 import net.minecraft.world.World;
-import net.minecraft.entity.Entity;
 import net.minecraft.world.chunk.WorldChunk;
 
 import java.util.Collections;
@@ -56,7 +59,7 @@ public class PocketPortalBlock extends Block {
     }
 
     @Override
-    public List<ItemStack> getDroppedStacks(BlockState state, LootContextParameterSet.Builder builder) {
+    public List<ItemStack> getDroppedStacks(BlockState state, LootWorldContext.Builder builder) {
         return Collections.singletonList(new ItemStack(this));
     }
 
@@ -100,17 +103,20 @@ public class PocketPortalBlock extends Block {
             return false;
         }
 
-        if (!stack.hasNbt()) return false;
-        NbtCompound beTag = stack.getSubNbt("BlockEntityTag");
-        if (beTag == null) return false;
-
+        NbtComponent blockEntityData = stack.get(DataComponentTypes.BLOCK_ENTITY_DATA);
+        if (blockEntityData == null) {
+            return false;
+        }
+        NbtCompound beTag = blockEntityData.copyNbt();
         return beTag.contains("BoundKeystone") && keystoneName.equals(beTag.getString("BoundKeystone"));
     }
 
     private void cleanUpSuitcaseItemNbt(ItemStack stack, ServerPlayerEntity player, String keystoneName) {
-        if (!stack.hasNbt()) return;
-        NbtCompound beTag = stack.getSubNbt("BlockEntityTag");
-        if (beTag == null) return;
+        NbtComponent blockEntityData = stack.get(DataComponentTypes.BLOCK_ENTITY_DATA);
+        if (blockEntityData == null) {
+            return;
+        }
+        NbtCompound beTag = blockEntityData.copyNbt();
         if (beTag.contains("EnteredPlayers", NbtElement.LIST_TYPE)) {
             NbtList playersList = beTag.getList("EnteredPlayers", NbtElement.COMPOUND_TYPE);
             NbtList newPlayersList = new NbtList();
@@ -126,6 +132,7 @@ public class PocketPortalBlock extends Block {
             if (playerFound) {
                 beTag.put("EnteredPlayers", newPlayersList);
                 int remainingPlayers = newPlayersList.size();
+                stack.set(DataComponentTypes.BLOCK_ENTITY_DATA, NbtComponent.of(beTag));
                 updateItemLore(stack, remainingPlayers);
             }
         }
@@ -241,16 +248,16 @@ public class PocketPortalBlock extends Block {
                             ItemEntity.class,
                             new Box(chunk.getPos().getStartX(), 0, chunk.getPos().getStartZ(),
                                     chunk.getPos().getEndX(), 256, chunk.getPos().getEndZ()),
-                            itemEntity -> {
-                                ItemStack stack = itemEntity.getStack();
-                                if (!stack.hasNbt()) return false;
-
-                                NbtCompound beTag = stack.getSubNbt("BlockEntityTag");
-                                if (beTag == null) return false;
-
-                                return beTag.contains("BoundKeystone") &&
-                                        keystoneName.equals(beTag.getString("BoundKeystone"));
-                            }
+                              itemEntity -> {
+                                  ItemStack stack = itemEntity.getStack();
+                                  NbtComponent blockEntityData = stack.get(DataComponentTypes.BLOCK_ENTITY_DATA);
+                                  if (blockEntityData == null) {
+                                      return false;
+                                  }
+                                  NbtCompound beTag = blockEntityData.copyNbt();
+                                  return beTag.contains("BoundKeystone") &&
+                                          keystoneName.equals(beTag.getString("BoundKeystone"));
+                              }
                     );
                     if (!itemEntities.isEmpty()) {
                         ItemEntity suitcaseItem = itemEntities.get(0);
@@ -284,18 +291,25 @@ public class PocketPortalBlock extends Block {
     }
 
     private void teleportToPosition(World world, ServerPlayerEntity player, ServerWorld targetWorld,
-                                    double x, double y, double z, float yaw, float pitch) {
-        player.requestTeleport(x, y, z);
-        world.getServer().execute(() -> {
-            player.teleport(targetWorld, x, y, z, yaw, pitch);
-        });
+                                     double x, double y, double z, float yaw, float pitch) {
+        TeleportTarget target = new TeleportTarget(
+                targetWorld,
+                new Vec3d(x, y, z),
+                Vec3d.ZERO,
+                yaw,
+                pitch,
+                TeleportTarget.PostDimensionTransition.NO_OP
+        );
+        player.teleportTo(target);
     }
 
     private void cleanUpSuitcaseItemNbt(ItemEntity suitcaseItem, ServerPlayerEntity player, String keystoneName) {
         ItemStack stack = suitcaseItem.getStack();
-        if (!stack.hasNbt()) return;
-        NbtCompound beTag = stack.getSubNbt("BlockEntityTag");
-        if (beTag == null) return;
+        NbtComponent blockEntityData = stack.get(DataComponentTypes.BLOCK_ENTITY_DATA);
+        if (blockEntityData == null) {
+            return;
+        }
+        NbtCompound beTag = blockEntityData.copyNbt();
         if (beTag.contains("EnteredPlayers", NbtElement.LIST_TYPE)) {
             NbtList playersList = beTag.getList("EnteredPlayers", NbtElement.COMPOUND_TYPE);
             NbtList newPlayersList = new NbtList();
@@ -311,6 +325,7 @@ public class PocketPortalBlock extends Block {
             if (playerFound) {
                 beTag.put("EnteredPlayers", newPlayersList);
                 int remainingPlayers = newPlayersList.size();
+                stack.set(DataComponentTypes.BLOCK_ENTITY_DATA, NbtComponent.of(beTag));
                 updateItemLore(stack, remainingPlayers);
                 suitcaseItem.setStack(stack);
             }
@@ -319,24 +334,30 @@ public class PocketPortalBlock extends Block {
     }
 
     private void updateItemLore(ItemStack stack, int playerCount) {
-        if (stack.hasNbt() && stack.getNbt().contains("display")) {
-            NbtCompound display = stack.getSubNbt("display");
-            if (display != null && display.contains("Lore")) {
-                NbtList lore = display.getList("Lore", NbtElement.STRING_TYPE);
-                NbtList newLore = new NbtList();
-                for (int i = 0; i < lore.size(); i++) {
-                    String loreStr = lore.getString(i);
-                    if (!loreStr.contains("traveler")) {
-                        newLore.add(lore.get(i));
-                    }
-                }
-                if (playerCount > 0) {
-                    Text warningText = Text.literal("§c⚠ Contains " + playerCount + " traveler(s)!")
-                            .formatted(Formatting.RED);
-                    newLore.add(0, NbtString.of(Text.Serializer.toJson(warningText)));
-                }
-                display.put("Lore", newLore);
-            }
+        NbtComponent blockEntityData = stack.get(DataComponentTypes.BLOCK_ENTITY_DATA);
+        if (blockEntityData == null) {
+            stack.remove(DataComponentTypes.LORE);
+            return;
         }
+
+        NbtCompound beTag = blockEntityData.copyNbt();
+        String boundKeystone = beTag.getString("BoundKeystone");
+        boolean locked = beTag.getBoolean("Locked");
+
+        List<Text> loreLines = new java.util.ArrayList<>();
+        if (playerCount > 0) {
+            loreLines.add(Text.literal("§c⚠ Contains " + playerCount + " traveler(s)!")
+                    .formatted(Formatting.RED));
+        }
+        if (!boundKeystone.isEmpty()) {
+            String displayName = boundKeystone.replace("_", " ");
+            Text boundText = (locked
+                    ? Text.literal("Bound to: §k" + displayName)
+                    : Text.literal("Bound to: " + displayName)).formatted(Formatting.GRAY);
+            loreLines.add(boundText);
+        }
+        loreLines.add(Text.literal(locked ? "§cLocked" : "§aUnlocked").formatted(Formatting.GRAY));
+
+        stack.set(DataComponentTypes.LORE, new LoreComponent(loreLines));
     }
 }

@@ -2,15 +2,22 @@ package net.bennyboops.modid.item;
 
 import net.bennyboops.modid.PocketRepose;
 import net.bennyboops.modid.world.PortalChunkGenerator;
+import net.bennyboops.modid.world.Fantasy;
+import net.bennyboops.modid.world.RuntimeWorldConfig;
+import net.bennyboops.modid.world.RuntimeWorldHandle;
 import net.minecraft.block.Block;
-import net.minecraft.client.item.TooltipContext;
+import net.minecraft.component.DataComponentTypes;
+import net.minecraft.component.type.CustomModelDataComponent;
+import net.minecraft.component.type.TooltipDisplayComponent;
 import net.minecraft.enchantment.Enchantments;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.item.Item;
 import net.minecraft.item.ItemStack;
-import net.minecraft.nbt.NbtCompound;
-import net.minecraft.registry.*;
+import net.minecraft.item.tooltip.TooltipType;
+import net.minecraft.registry.Registry;
+import net.minecraft.registry.RegistryKey;
+import net.minecraft.registry.RegistryKeys;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.world.ServerWorld;
 import net.minecraft.sound.SoundCategory;
@@ -18,45 +25,46 @@ import net.minecraft.sound.SoundEvents;
 import net.minecraft.structure.StructurePlacementData;
 import net.minecraft.structure.StructureTemplate;
 import net.minecraft.text.Text;
-import net.minecraft.util.*;
+import net.minecraft.util.ActionResult;
+import net.minecraft.util.Hand;
+import net.minecraft.util.Identifier;
+import net.minecraft.util.WorldSavePath;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.World;
 import net.minecraft.world.biome.Biome;
 import net.minecraft.world.dimension.DimensionType;
-
-import net.minecraft.world.gen.chunk.*;
+import net.minecraft.world.gen.chunk.ChunkGenerator;
 import org.jetbrains.annotations.Nullable;
-
-import net.bennyboops.modid.world.Fantasy;
-import net.bennyboops.modid.world.RuntimeWorldConfig;
-import net.bennyboops.modid.world.RuntimeWorldHandle;
 
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.*;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
 
 public class KeystoneItem extends Item {
 
     private static final Identifier POCKET_DIMENSION_TYPE_ID = new Identifier("pocket-repose", "pocket_dimension_type");
+    private static final CustomModelDataComponent UNBOUND_MODEL_DATA = new CustomModelDataComponent(List.of(1.0F), List.of(), List.of(), List.of());
 
     public KeystoneItem(Settings settings) {
         super(settings);
     }
 
     @Override
-    public TypedActionResult<ItemStack> use(World world, PlayerEntity player, Hand hand) {
+    public ActionResult use(World world, PlayerEntity player, Hand hand) {
         ItemStack stack = player.getStackInHand(hand);
         String keystoneName = stack.getName().getString().toLowerCase();
         String defaultName = "item.pocket-repose.keystone";
-        if (!stack.hasCustomName() || keystoneName.equals(defaultName)) {
-            return TypedActionResult.pass(stack);
+        if (!stack.contains(DataComponentTypes.CUSTOM_NAME) || keystoneName.equals(defaultName)) {
+            return ActionResult.PASS;
         }
         if (world.isClient) {
-            return TypedActionResult.success(stack);
+            return ActionResult.SUCCESS;
         }
         if (stack.hasEnchantments()) {
-            return TypedActionResult.pass(stack);
+            return ActionResult.PASS;
         }
         String dimensionName = "pocket_dimension_" + keystoneName.replaceAll("[^a-z0-9_]", "");
 
@@ -66,13 +74,15 @@ public class KeystoneItem extends Item {
         for (int i = 0; i < 20; i++) {
             stack.addEnchantment(Enchantments.BINDING_CURSE, 1);
         }
-        stack.addHideFlag(ItemStack.TooltipSection.ENCHANTMENTS);
-        stack.addHideFlag(ItemStack.TooltipSection.MODIFIERS);
-        NbtCompound nbt = stack.getOrCreateNbt();
-        nbt.putInt("RepairCost", 32767);
+        stack.apply(DataComponentTypes.TOOLTIP_DISPLAY, TooltipDisplayComponent.DEFAULT, tooltip -> {
+            TooltipDisplayComponent updated = tooltip.with(DataComponentTypes.ENCHANTMENTS, true);
+            updated = updated.with(DataComponentTypes.ATTRIBUTE_MODIFIERS, true);
+            return updated;
+        });
+        stack.set(DataComponentTypes.REPAIR_COST, 32767);
         world.playSound(null, player.getX(), player.getY(), player.getZ(),
                 SoundEvents.BLOCK_AMETHYST_CLUSTER_FALL, SoundCategory.PLAYERS, 2.0F, 2.0F);
-        return TypedActionResult.success(stack);
+        return ActionResult.SUCCESS;
     }
 
 
@@ -87,7 +97,7 @@ public class KeystoneItem extends Item {
 
         RegistryKey<DimensionType> typeKey = RegistryKey.of(RegistryKeys.DIMENSION_TYPE, POCKET_DIMENSION_TYPE_ID);
 
-        Registry<Biome> biomeRegistry = server.getRegistryManager().get(RegistryKeys.BIOME);
+        Registry<Biome> biomeRegistry = server.getRegistryManager().getOrThrow(RegistryKeys.BIOME);
 
         //RegistryKey<Biome> voidBiomeKey = RegistryKey.of(RegistryKeys.BIOME, new Identifier("minecraft", "the_void"));
         RegistryKey<Biome> voidBiomeKey = RegistryKey.of(RegistryKeys.BIOME, new Identifier("pocket-repose", "pocket_islands"));
@@ -157,33 +167,38 @@ public class KeystoneItem extends Item {
 
     public static boolean isValidKeystone(ItemStack stack) {
         String keystoneName = stack.getName().getString().toLowerCase();
-        return stack.hasCustomName() &&
+        return stack.contains(DataComponentTypes.CUSTOM_NAME) &&
                 !keystoneName.equals("item.pocket-repose.keystone") &&
                 stack.hasEnchantments();
     }
 
     @Override
-    public void appendTooltip(ItemStack stack, @Nullable World world, java.util.List<Text> tooltip, TooltipContext context) {
-        if (!stack.hasCustomName() ||
+    public void appendTooltip(
+            ItemStack stack,
+            Item.TooltipContext context,
+            TooltipDisplayComponent displayComponent,
+            java.util.function.Consumer<Text> textConsumer,
+            TooltipType type
+    ) {
+        if (!stack.contains(DataComponentTypes.CUSTOM_NAME) ||
                 stack.getName().getString().toLowerCase().equals("item.pocket-repose.keystone")) {
-            tooltip.add(Text.literal("§7Rename to bind").formatted(Formatting.ITALIC));
+            textConsumer.accept(Text.literal("§7Rename to bind").formatted(Formatting.ITALIC));
         }
     }
 
     @Override
     public void inventoryTick(ItemStack stack, World world, Entity entity, int slot, boolean selected) {
-        if (!stack.hasCustomName() ||
+        if (!stack.contains(DataComponentTypes.CUSTOM_NAME) ||
                 stack.getName().getString().toLowerCase().equals("item.pocket-repose.keystone")) {
-            NbtCompound nbt = stack.getOrCreateNbt();
-            nbt.putInt("CustomModelData", 1);
-        } else if (stack.getNbt() != null && stack.getNbt().contains("CustomModelData")) {
-            stack.getNbt().remove("CustomModelData");
+            stack.set(DataComponentTypes.CUSTOM_MODEL_DATA, UNBOUND_MODEL_DATA);
+        } else {
+            stack.remove(DataComponentTypes.CUSTOM_MODEL_DATA);
         }
 
         if (!world.isClient && stack.hasEnchantments()) {
-            NbtCompound nbt = stack.getOrCreateNbt();
-            if (nbt.getInt("RepairCost") < 32767) {
-                nbt.putInt("RepairCost", 32767);
+            int currentRepairCost = stack.getOrDefault(DataComponentTypes.REPAIR_COST, 0);
+            if (currentRepairCost < 32767) {
+                stack.set(DataComponentTypes.REPAIR_COST, 32767);
             }
         }
     }
